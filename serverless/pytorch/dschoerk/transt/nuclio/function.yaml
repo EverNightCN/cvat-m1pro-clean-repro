@@ -1,0 +1,67 @@
+metadata:
+  name: pth-dschoerk-transt
+  namespace: cvat
+  annotations:
+    name: TransT
+    type: tracker
+    spec:
+
+spec:
+  description: Fast Online Object Tracking and Segmentation
+  runtime: 'python:3.12'
+  handler: main:handler
+  eventTimeout: 180s
+  env:
+    - name: PYTHONPATH
+      value: /opt/nuclio/trans-t
+
+  build:
+    image: cvat.pth.dschoerk.transt
+    baseImage: python:3.12.11-slim-bookworm
+
+    directives:
+      preCopy:
+        - kind: RUN
+          value: |-
+            apt update \
+              && apt install -y --no-install-recommends \
+                git \
+                curl \
+                ca-certificates \
+              && rm -rf /var/lib/apt/lists/*
+        - kind: RUN
+          value: |-
+            pip install \
+              jsonpickle opencv-python-headless \
+              torch==2.3.1 torchvision==0.18.1 torchaudio==2.3.1 numpy \
+              --extra-index-url https://download.pytorch.org/whl/cpu \
+              --no-cache-dir
+        - kind: RUN
+          value: "mkdir -p /opt/nuclio/whl && pip download --only-binary=:all: --no-deps -d /opt/nuclio/whl msgpack"
+        - kind: WORKDIR
+          value: /opt/nuclio
+        - kind: RUN
+          value: |-
+            git clone --depth 1 --branch v1.0 https://github.com/dschoerk/TransT trans-t && \
+            sed -i 's%if float(torchvision.__version__\[:3\]) < 0.7%if False%g' trans-t/util/misc.py && \
+            sed -i "s#from torchvision.models.resnet import model_urls#model_urls = {'resnet18': 'https://download.pytorch.org/models/resnet18-f37072fd.pth', 'resnet50': 'https://download.pytorch.org/models/resnet50-0676ba61.pth'}#g" trans-t/ltr/models/backbone/resnet.py
+        - kind: RUN
+          value: mkdir -p /root/.cache/torch/hub/checkpoints && curl -fL --retry 6 --retry-delay 5 --retry-all-errors -o /root/.cache/torch/hub/checkpoints/resnet50-0676ba61.pth https://download.pytorch.org/models/resnet50-0676ba61.pth
+        - kind: ADD
+          value: https://drive.google.com/uc?id=1Pq0sK-9jmbLAVtgB9-dPDc2pipCxYdM5 /transt.pth
+
+  triggers:
+    myHttpTrigger:
+      numWorkers: 1
+      kind: 'http'
+      workerAvailabilityTimeoutMilliseconds: 10000
+      attributes:
+        # Set value from the calculation of tracking of 100 objects at the same time on a 4k image
+        maxRequestBodySize: 268435456 # 256MB
+
+  platform:
+    attributes:
+      restartPolicy:
+        name: always
+        maximumRetryCount: 3
+      mountMode: volume

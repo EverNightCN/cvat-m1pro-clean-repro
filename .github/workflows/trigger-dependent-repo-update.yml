@@ -1,0 +1,42 @@
+name: Trigger dependent repo update workflow
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ develop ]
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check required secrets
+        id: check-secrets
+        run: |
+          if [ -z "${{ secrets.CVAT_BOT_APP_ID }}" ] || [ -z "${{ secrets.CVAT_BOT_PRIVATE_KEY }}" ] || [ -z "${{ secrets.CVAT_DEPENDENT_REPO }}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping dependent repo trigger because required secrets are not configured."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate authentication token
+        id: gen-token
+        if: steps.check-secrets.outputs.ready == 'true'
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.CVAT_BOT_APP_ID }}
+          private-key: ${{ secrets.CVAT_BOT_PRIVATE_KEY }}
+          repositories: ${{ secrets.CVAT_DEPENDENT_REPO }}
+
+      - name: Trigger private repository workflow
+        if: steps.check-secrets.outputs.ready == 'true'
+        env:
+          GH_TOKEN: "${{ steps.gen-token.outputs.token }}"
+        run: |
+          gh api \
+            --method POST \
+            /repos/cvat-ai/${{ secrets.CVAT_DEPENDENT_REPO }}/dispatches \
+            -f 'event_type=upstream_updated' \
+            -F "client_payload[triggeredBy]=${{ github.repository }}" \
+            -F "client_payload[commitSha]=${{ github.sha }}" \
+            -F "client_payload[branch]=${{ github.ref }}"
